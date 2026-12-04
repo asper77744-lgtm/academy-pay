@@ -936,7 +936,9 @@ tbody tr:hover td{background:#f8f9ff}
         </div>
       </div>
       <!-- 상태별 요약 카드 -->
-      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px" id="stu-summary-cards"></div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:12px" id="stu-summary-cards"></div>
+      <!-- 재원생 / 퇴원생 보기 전환 -->
+      <div id="stu-view-tabs" style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap"></div>
       <div class="card"><div class="card-body" style="padding-bottom:8px">
         <!-- 데스크탑 툴바 -->
         <div class="stu-desk-toolbar" style="display:flex;gap:8px;align-items:center;flex-wrap:nowrap">
@@ -2810,7 +2812,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-11-18a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-05a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -5127,7 +5129,37 @@ function renderStudentSummary(){
   `).join('');
 }
 
+// 학생 목록 보기: 'current'(재원·체험·재입학) / 'left'(퇴원·체험종료)
+//   퇴원생은 기본 목록에서 분리해 따로 관리한다.
+let _stuView = 'current';
+const STU_LEFT_STATUS = ['withdrawn','trial_end'];
+function isLeftStudent(s){ return STU_LEFT_STATUS.includes(s.status); }
+
+function setStuView(v){
+  _stuView = v;
+  // 상태 필터가 다른 보기의 상태를 가리키고 있으면 초기화
+  const fsEl = document.getElementById('stu-f-status');
+  if(fsEl && fsEl.value && (STU_LEFT_STATUS.includes(fsEl.value) !== (v==='left'))) fsEl.value='';
+  renderStudents();
+}
+
+function renderStuViewTabs(){
+  const el = document.getElementById('stu-view-tabs'); if(!el) return;
+  const students = currentAcademy.students||[];
+  const nCur  = students.filter(s=>!isLeftStudent(s)).length;
+  const nLeft = students.filter(isLeftStudent).length;
+  const tab = (key,label,n,color)=>{
+    const on = _stuView===key;
+    return `<button class="btn btn-sm" onclick="setStuView('${key}')"
+      style="border-radius:999px;padding:6px 14px;font-weight:600;border:1.5px solid ${on?color:'var(--border)'};
+             background:${on?color:'var(--surface)'};color:${on?'#fff':'var(--text2)'}">
+      ${label} <span style="opacity:.85;font-weight:500">${n}</span></button>`;
+  };
+  el.innerHTML = tab('current','👥 재원 학생',nCur,'var(--accent)') + tab('left','📁 퇴원·종료 학생',nLeft,'var(--text2)');
+}
+
 function filterByStatus(s){
+  _stuView = STU_LEFT_STATUS.includes(s) ? 'left' : 'current';
   document.getElementById('stu-f-status').value=s;
   renderStudents();
 }
@@ -5140,12 +5172,29 @@ function renderStudents(){
   const fg = document.getElementById('stu-f-grade')?.value || '';
   const curYm = ym();
 
+  // 상태 필터를 직접 고르면 그 상태가 속한 보기로 자동 전환
+  if(fs) _stuView = STU_LEFT_STATUS.includes(fs) ? 'left' : 'current';
+  renderStuViewTabs();
+  const viewLeft = _stuView==='left';
+
   let list = (currentAcademy.students||[]).filter(s=>
+    (isLeftStudent(s) === viewLeft) &&
     (!q  || s.name.toLowerCase().includes(q) || (s.phone||'').includes(q)) &&
     (!fc || (s.enrollments||[]).some(e=>e.classId===fc) || s.classId===fc) &&
     (!fs || s.status===fs) &&
     (!fg || s.grade===fg)
   );
+  // 퇴원·종료 보기는 최근 퇴원 순으로
+  if(viewLeft) list = list.slice().sort((a,b)=>String(b.withdrawDate||b.trialEnd||'').localeCompare(String(a.withdrawDate||a.trialEnd||'')));
+
+  // 검색어가 다른 보기에서만 걸릴 때 안내
+  let otherHint = '';
+  if(q){
+    const other = (currentAcademy.students||[]).filter(s=>(isLeftStudent(s)!==viewLeft) && (s.name.toLowerCase().includes(q)||(s.phone||'').includes(q))).length;
+    if(other) otherHint = `<tr><td colspan="9" style="text-align:center;padding:10px;font-size:12px;color:var(--text2)">
+      ${viewLeft?'재원':'퇴원·종료'} 학생 중 <b>${other}명</b>이 검색어와 일치합니다.
+      <a href="#" onclick="event.preventDefault();setStuView('${viewLeft?'current':'left'}')" style="color:var(--accent);font-weight:600;margin-left:4px">보기 전환 →</a></td></tr>`;
+  }
 
   const payBadge = {paid:'b-success',partial:'b-warning',pending:'b-danger'};
   const payLabel = {paid:'납부',partial:'부분',pending:'미납',none:'-'};
@@ -5232,7 +5281,7 @@ function renderStudents(){
       <td>${dateInfo}</td>
       <td style="white-space:nowrap">${actions}</td>
     </tr>`;
-  }).join('') : `<tr><td colspan="9" class="empty-row"><div class="ei">👥</div><p>학생이 없습니다</p></td></tr>`;
+  }).join('') + otherHint : (otherHint || `<tr><td colspan="9" class="empty-row"><div class="ei">${viewLeft?'📁':'👥'}</div><p>${viewLeft?'퇴원·종료 학생이 없습니다':'학생이 없습니다'}</p></td></tr>`);
 }
 
 // ── 학생 등록/편집 모달 ──────────────────────────
