@@ -2812,7 +2812,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-05a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-05b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -5140,6 +5140,7 @@ function setStuView(v){
   // 상태 필터가 다른 보기의 상태를 가리키고 있으면 초기화
   const fsEl = document.getElementById('stu-f-status');
   if(fsEl && fsEl.value && (STU_LEFT_STATUS.includes(fsEl.value) !== (v==='left'))) fsEl.value='';
+  resetStuSubFilters();
   renderStudents();
 }
 
@@ -5158,8 +5159,15 @@ function renderStuViewTabs(){
   el.innerHTML = tab('current','👥 재원 학생',nCur,'var(--accent)') + tab('left','📁 퇴원·종료 학생',nLeft,'var(--text2)');
 }
 
+// 다른 필터(학년·반·검색어) 초기화 — 카드/탭 클릭 시 해당 그룹 전체가 보이도록
+function resetStuSubFilters(){
+  ['stu-f-grade','stu-f-class','stu-q'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  document.querySelectorAll('.stu-mob-toolbar input, .stu-mob-toolbar select').forEach(el=>el.value='');
+}
+
 function filterByStatus(s){
   _stuView = STU_LEFT_STATUS.includes(s) ? 'left' : 'current';
+  resetStuSubFilters();
   document.getElementById('stu-f-status').value=s;
   renderStudents();
 }
