@@ -1997,7 +1997,31 @@ tbody tr:hover td{background:#f8f9ff}
     <div class="modal-footer">
       <button class="btn btn-neutral" onclick="closeModal('m-teacher-detail')">닫기</button>
       <button class="btn btn-warning" id="mtd-resign-btn" onclick="resignTeacher()">퇴직 처리</button>
+      <button class="btn btn-success" onclick="closeModal('m-teacher-detail');openTeacherPayroll(_detailTeacherId)">💵 급여 명세서</button>
       <button class="btn btn-primary" onclick="editTeacherFromDetail()">✏️ 편집</button>
+    </div>
+  </div>
+</div>
+
+<!-- 선생님 급여 명세서 (비율제) -->
+<div class="modal-overlay" id="m-teacher-payroll">
+  <div class="modal" style="width:960px;max-width:98vw;max-height:94vh">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">💵 급여 명세서 <span id="pr-tname" style="color:var(--accent)"></span></h2>
+      <input type="month" id="pr-month" class="fs" style="padding:5px 8px;font-size:13px;width:140px" onchange="prChangeMonth(this.value)"/>
+      <span id="pr-month-badge" style="font-size:11px;color:var(--text3)"></span>
+      <div style="flex:1"></div>
+      <button class="btn btn-neutral btn-sm" onclick="prLoadFromClasses()" title="담당 반 학생을 학년별로 다시 불러옵니다">🔄 담당 반에서 불러오기</button>
+    </div>
+    <p style="font-size:12px;color:var(--text2);margin:0 0 10px">합계 = 인원 × 단가 × 비율 × 교차 × 날짜 · 인원은 수강학생 명단 수로 자동 계산됩니다(명단이 비어 있으면 직접 입력). 저장하면 이 선생님의 기본값으로 기억되어 다음 달에도 그대로 적용됩니다.</p>
+    <div id="pr-body" style="overflow-x:auto"></div>
+    <datalist id="pr-stu-list"></datalist>
+    <div class="modal-footer" style="flex-wrap:wrap">
+      <button class="btn btn-neutral" onclick="closeModal('m-teacher-payroll')">닫기</button>
+      <button class="btn btn-neutral" onclick="prPrint()">🖨 인쇄</button>
+      <button class="btn btn-neutral" onclick="prExportExcel()">📥 엑셀</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-primary" onclick="prSave()">💾 저장</button>
     </div>
   </div>
 </div>
@@ -2812,7 +2836,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-05b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-16a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -5802,6 +5826,7 @@ function renderTeachers(){
         <!-- 액션 -->
         <div style="display:flex;gap:6px">
           <button class="btn btn-primary btn-sm" style="flex:1" onclick="showTeacherDetail('${t.id}')">상세 보기</button>
+          <button class="btn btn-success btn-sm" onclick="openTeacherPayroll('${t.id}')" title="급여 명세서">💵 급여</button>
           <button class="btn btn-neutral btn-sm" onclick="openTeacherModal('${t.id}')">편집</button>
           ${t.status==='active'?`<button class="btn btn-danger btn-sm" onclick="quickResignTeacher('${t.id}')">퇴직</button>`:''}
         </div>
@@ -6034,6 +6059,183 @@ function deleteTeacher(id){
   currentAcademy.teachers = (currentAcademy.teachers||[]).filter(t=>t.id!==id);
   syncTeacherToClasses();
   saveAcademy(); refreshAll(); showToast('삭제되었습니다.','success');
+}
+
+// ════════════════════════════════════════════════════
+// 선생님 급여 명세서 (비율제)
+//   teacher.payroll        = {rows, tax}          ← 기본값(템플릿): 저장 시 갱신, 다음 달에 그대로 적용
+//   teacher.payrollHistory = {'2026-12': {rows, tax, total, net, savedAt}} ← 월별 저장본
+//   row = {id, label(학년), count(인원; 명단 있으면 자동), unitPrice(원), ratio(%), cross(교차), days(날짜), students:[이름]}
+// ════════════════════════════════════════════════════
+let _prTeacherId=null, _prRows=[], _prMonth='', _prTax=3.3;
+
+function prTeacherStudents(t){
+  const cids = t.classIds||[];
+  return (currentAcademy.students||[]).filter(s=>isActiveStudent(s)&&(s.enrollments||[]).some(e=>cids.includes(e.classId)));
+}
+function prGradeLabel(g){
+  if(!g) return '기타';
+  const m = String(g).match(/^(초|중|고)(\d)$/);
+  if(m) return ({초:'초등',중:'중등',고:'고등'})[m[1]]+m[2]+'학년';
+  return g;
+}
+// 담당 반 학생을 (학년, 수강료) 기준으로 묶어 기본 행 생성
+function prDefaultRows(t){
+  const cids = t.classIds||[];
+  const classes = (currentAcademy.classes||[]).filter(c=>cids.includes(c.id));
+  const groups = {};
+  classes.forEach(c=>{
+    (currentAcademy.students||[]).filter(s=>isActiveStudent(s)&&(s.enrollments||[]).some(e=>e.classId===c.id)).forEach(s=>{
+      const key = (s.grade||'')+'|'+(c.fee||0);
+      if(!groups[key]) groups[key] = {id:uid(), label:prGradeLabel(s.grade), count:0, unitPrice:(c.fee||0)*10000, ratio:(t.payroll?.defaultRatio??50), cross:1, days:1, students:[], _g:s.grade||''};
+      if(!groups[key].students.includes(s.name)) groups[key].students.push(s.name);
+    });
+  });
+  const order = g=>{ const m=String(g).match(/^(초|중|고)(\d)$/); return m?({초:0,중:10,고:20})[m[1]]+Number(m[2]):99; };
+  return Object.values(groups).sort((a,b)=>order(a._g)-order(b._g)||a.unitPrice-b.unitPrice).map(r=>{ delete r._g; return r; });
+}
+function prRowCount(r){ return r.students.length ? r.students.length : (Number(r.count)||0); }
+function prRowTotal(r){ return Math.round(prRowCount(r)*(Number(r.unitPrice)||0)*((Number(r.ratio)||0)/100)*(Number(r.cross)||0)*(Number(r.days)||0)); }
+function prTotals(){
+  const total = _prRows.reduce((a,r)=>a+prRowTotal(r),0);
+  const tax   = Math.round(total*(Number(_prTax)||0)/100);
+  return {total, tax, net: total-tax};
+}
+function prClone(rows){ return JSON.parse(JSON.stringify(rows||[])).map(r=>({...r, id:r.id||uid(), students:r.students||[]})); }
+
+function openTeacherPayroll(id){
+  const t = getTeacher(id); if(!t) return;
+  _prTeacherId = id;
+  _prMonth = ym();
+  document.getElementById('pr-tname').textContent = t.name+' 선생님';
+  document.getElementById('pr-month').value = _prMonth;
+  document.getElementById('pr-stu-list').innerHTML = (currentAcademy.students||[]).filter(isActiveStudent).map(s=>`<option value="${s.name}">`).join('');
+  prLoadMonth();
+  openModal('m-teacher-payroll');
+}
+function prChangeMonth(v){ if(!v) return; _prMonth=v; prLoadMonth(); }
+function prLoadMonth(){
+  const t = getTeacher(_prTeacherId); if(!t) return;
+  const hist = (t.payrollHistory||{})[_prMonth];
+  const badge = document.getElementById('pr-month-badge');
+  if(hist){ _prRows = prClone(hist.rows); _prTax = hist.tax ?? 3.3; badge.textContent = '✔ 저장본 ('+(hist.savedAt||'').slice(0,10)+')'; }
+  else if(t.payroll && t.payroll.rows && t.payroll.rows.length){ _prRows = prClone(t.payroll.rows); _prTax = t.payroll.tax ?? 3.3; badge.textContent = '기본값 적용 (미저장)'; }
+  else { _prRows = prDefaultRows(t); _prTax = 3.3; badge.textContent = '담당 반에서 자동 생성 (미저장)'; }
+  prRender();
+}
+function prLoadFromClasses(){
+  const t = getTeacher(_prTeacherId); if(!t) return;
+  if(_prRows.length && !confirm('현재 표를 담당 반 학생 기준으로 다시 만들까요?\n(단가·비율은 기존 행과 같은 학년·단가면 유지됩니다)')) return;
+  const fresh = prDefaultRows(t);
+  fresh.forEach(r=>{ const ex=_prRows.find(x=>x.label===r.label&&Number(x.unitPrice)===Number(r.unitPrice)); if(ex){ r.ratio=ex.ratio; r.cross=ex.cross; r.days=ex.days; } });
+  _prRows = fresh; prRender();
+}
+function prAddRow(){ _prRows.push({id:uid(), label:'', count:0, unitPrice:0, ratio:50, cross:1, days:1, students:[]}); prRender(); setTimeout(()=>document.querySelector(`#pr-body input[data-i="${_prRows.length-1}"][data-f="label"]`)?.focus(),50); }
+function prDelRow(i){ _prRows.splice(i,1); prRender(); }
+function prSet(i,f,v){
+  const r=_prRows[i]; if(!r) return;
+  r[f] = (f==='label') ? v : (v===''?0:Number(v));
+  prUpdateTotals();
+}
+function prSetTax(v){ _prTax = Number(v)||0; prUpdateTotals(); }
+function prAddStudent(i, el){
+  const name = (el.value||'').trim(); if(!name) return;
+  const r=_prRows[i];
+  name.split(/[,、]/).map(x=>x.trim()).filter(Boolean).forEach(n=>{ if(!r.students.includes(n)) r.students.push(n); });
+  el.value=''; prRender();
+  setTimeout(()=>document.getElementById('pr-add-'+i)?.focus(),30);
+}
+function prDelStudent(i,j){ _prRows[i].students.splice(j,1); prRender(); }
+const prWon = n=>(Number(n)||0).toLocaleString('ko-KR');
+
+function prRender(){
+  const inp = (i,f,v,w,extra='')=>`<input data-i="${i}" data-f="${f}" value="${v}" ${extra} oninput="prSet(${i},'${f}',this.value)"
+      style="width:${w}px;padding:5px 6px;border:1px solid var(--border);border-radius:6px;font-size:13px;text-align:right;background:var(--surface);color:var(--text)"/>`;
+  const th = (t,w='')=>`<th style="padding:8px 8px;font-size:11px;color:var(--text2);font-weight:600;white-space:nowrap;${w?'width:'+w+'px;':''}background:var(--surface2)">${t}</th>`;
+  document.getElementById('pr-body').innerHTML = `
+    <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:820px">
+      <thead><tr>${th('학년',110)}${th('인원(명)',70)}${th('단가(원)',100)}${th('비율(%)',70)}${th('교차',60)}${th('날짜',60)}${th('수강학생')}${th('합계(원)',110)}${th('',36)}</tr></thead>
+      <tbody>
+      ${_prRows.map((r,i)=>`
+        <tr style="border-top:1px solid var(--border)">
+          <td style="padding:6px 8px"><input data-i="${i}" data-f="label" value="${(r.label||'').replace(/"/g,'&quot;')}" oninput="prSet(${i},'label',this.value)" placeholder="예: 중등1학년"
+              style="width:100px;padding:5px 6px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:var(--surface);color:var(--text)"/></td>
+          <td style="padding:6px 8px;text-align:right">${r.students.length
+              ? `<span id="pr-cnt-${i}" style="font-weight:600">${r.students.length}</span><div style="font-size:10px;color:var(--text3)">명단 기준</div>`
+              : inp(i,'count',r.count||0,56,'type="number" min="0"')}</td>
+          <td style="padding:6px 8px;text-align:right">${inp(i,'unitPrice',r.unitPrice||0,90,'type="number" min="0" step="1000"')}</td>
+          <td style="padding:6px 8px;text-align:right">${inp(i,'ratio',r.ratio??0,56,'type="number" min="0" max="100" step="0.5"')}</td>
+          <td style="padding:6px 8px;text-align:right">${inp(i,'cross',r.cross??1,50,'type="number" min="0" step="0.01"')}</td>
+          <td style="padding:6px 8px;text-align:right">${inp(i,'days',r.days??1,50,'type="number" min="0" step="0.01"')}</td>
+          <td style="padding:6px 8px">
+            <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+              ${r.students.map((n,j)=>`<span class="badge b-info" style="display:inline-flex;align-items:center;gap:3px">${n}<span onclick="prDelStudent(${i},${j})" style="cursor:pointer;opacity:.7;font-weight:700" title="삭제">×</span></span>`).join('')}
+              <input id="pr-add-${i}" list="pr-stu-list" placeholder="+ 이름" onkeydown="if(event.key==='Enter'){event.preventDefault();prAddStudent(${i},this)}" onchange="prAddStudent(${i},this)"
+                style="width:80px;padding:3px 6px;border:1px dashed var(--border);border-radius:6px;font-size:12px;background:transparent;color:var(--text)"/>
+            </div>
+          </td>
+          <td style="padding:6px 8px;text-align:right;font-weight:600" id="pr-sum-${i}">${prWon(prRowTotal(r))}</td>
+          <td style="padding:6px 4px;text-align:center"><button onclick="prDelRow(${i})" title="행 삭제" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:15px">🗑</button></td>
+        </tr>`).join('')}
+      <tr><td colspan="9" style="padding:6px 8px"><button class="btn btn-neutral btn-sm" onclick="prAddRow()">+ 행 추가</button></td></tr>
+      </tbody>
+      <tfoot>
+        <tr style="border-top:2px solid var(--border)"><td colspan="7" style="padding:8px;text-align:right;font-weight:600">총 지급액</td><td style="padding:8px;text-align:right;font-size:16px;font-weight:800" id="pr-total"></td><td></td></tr>
+        <tr><td colspan="7" style="padding:6px 8px;text-align:right;color:var(--text2)">원천세 <input type="number" step="0.1" min="0" value="${_prTax}" oninput="prSetTax(this.value)" style="width:56px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:right;background:var(--surface);color:var(--text)"/>% <span id="pr-cnt-all" style="font-size:11px;color:var(--text3)"></span></td><td style="padding:6px 8px;text-align:right;color:var(--danger)" id="pr-tax"></td><td></td></tr>
+        <tr style="background:var(--surface2)"><td colspan="7" style="padding:10px 8px;text-align:right;font-weight:700">실지급액</td><td style="padding:10px 8px;text-align:right;font-size:18px;font-weight:800;color:var(--accent)" id="pr-net"></td><td></td></tr>
+      </tfoot>
+    </table>`;
+  prUpdateTotals();
+}
+function prUpdateTotals(){
+  _prRows.forEach((r,i)=>{ const el=document.getElementById('pr-sum-'+i); if(el) el.textContent=prWon(prRowTotal(r)); });
+  const {total,tax,net} = prTotals();
+  const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
+  set('pr-total', prWon(total)); set('pr-tax', '-'+prWon(tax)); set('pr-net', prWon(net));
+  set('pr-cnt-all', '(총 '+_prRows.reduce((a,r)=>a+prRowCount(r),0)+'명)');
+}
+async function prSave(){
+  const t = getTeacher(_prTeacherId); if(!t) return;
+  const rows = prClone(_prRows);
+  const {total,tax,net} = prTotals();
+  t.payroll = { rows, tax:_prTax, updatedAt: now().toISOString() };          // 기본값(다음 달에도 적용)
+  if(!t.payrollHistory) t.payrollHistory = {};
+  t.payrollHistory[_prMonth] = { rows, tax:_prTax, total, taxAmt:tax, net, savedAt: now().toISOString() };
+  const ok = await saveAcademy(); if(ok===false) return;
+  document.getElementById('pr-month-badge').textContent = '✔ 저장본 ('+todayYmd()+')';
+  showToast(`${t.name} 선생님 ${_prMonth.replace('-','년 ')}월 명세서 저장 (실지급 ${prWon(net)}원)`, 'success');
+}
+function prTitle(){ const [y,m]=_prMonth.split('-'); const t=getTeacher(_prTeacherId); return `${y}년 ${Number(m)}월 명세서 (${t?.major||''})`; }
+function prExportExcel(){
+  const t = getTeacher(_prTeacherId); if(!t) return;
+  const {total,tax,net} = prTotals();
+  const aoa = [[prTitle(),'','','','','','',t.name+' 선생님'],[],
+    ['학년','인원(명)','단가(원)','비율(%)','교차','날짜','수강학생','합계(원)'],
+    ..._prRows.map(r=>[r.label, prRowCount(r), Number(r.unitPrice)||0, Number(r.ratio)||0, Number(r.cross)||0, Number(r.days)||0, r.students.join(', '), prRowTotal(r)]),
+    ['','','','','','','총 지급액',total],
+    ['원천세', _prRows.reduce((a,r)=>a+prRowCount(r),0)+'명', total, _prTax+'%','','','',-tax],
+    ['','','','','','','실지급액',net]];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{wch:12},{wch:9},{wch:11},{wch:8},{wch:6},{wch:6},{wch:50},{wch:13}];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '명세서');
+  XLSX.writeFile(wb, `${_prMonth}_${t.name}_급여명세서.xlsx`);
+}
+function prPrint(){
+  const t = getTeacher(_prTeacherId); if(!t) return;
+  const {total,tax,net} = prTotals();
+  const esc = x=>String(x??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(prTitle())}</title>
+  <style>body{font-family:'Malgun Gothic',sans-serif;padding:28px;color:#111}h1{font-size:20px;margin:0 0 4px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #bbb;padding:7px 9px}th{background:#dfeedc}td.r{text-align:right}tfoot td{font-weight:700}</style></head><body>
+  <h1>${esc(prTitle())}</h1><div style="text-align:right;margin-bottom:12px">${esc(t.name)} 선생님</div>
+  <table><thead><tr><th>학년</th><th>인원(명)</th><th>단가(원)</th><th>비율(%)</th><th>교차</th><th>날짜</th><th>수강학생</th><th>합계(원)</th></tr></thead><tbody>
+  ${_prRows.map(r=>`<tr><td>${esc(r.label)}</td><td class="r">${prRowCount(r)}</td><td class="r">${prWon(r.unitPrice)}</td><td class="r">${r.ratio}%</td><td class="r">${r.cross}</td><td class="r">${r.days}</td><td style="font-size:12px">${esc(r.students.join(', '))}</td><td class="r">${prWon(prRowTotal(r))}</td></tr>`).join('')}
+  </tbody><tfoot>
+  <tr><td colspan="7" class="r">총 지급액</td><td class="r">${prWon(total)}</td></tr>
+  <tr><td colspan="7" class="r">원천세 ${_prTax}%</td><td class="r" style="color:#c00">-${prWon(tax)}</td></tr>
+  <tr style="background:#dde3f3"><td colspan="7" class="r">실지급액</td><td class="r" style="font-size:16px">${prWon(net)}</td></tr>
+  </tfoot></table><script>window.onload=()=>window.print()<\/script></body></html>`;
+  const w = window.open('', '_blank'); if(!w){ showToast('팝업이 차단되었습니다','error'); return; }
+  w.document.write(html); w.document.close();
 }
 
 function exportTeachersExcel(){
