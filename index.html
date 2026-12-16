@@ -2836,7 +2836,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-16a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-16b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -6132,6 +6132,58 @@ function prLoadFromClasses(){
 }
 function prAddRow(){ _prRows.push({id:uid(), label:'', count:0, unitPrice:0, ratio:50, cross:1, days:1, students:[]}); prRender(); setTimeout(()=>document.querySelector(`#pr-body input[data-i="${_prRows.length-1}"][data-f="label"]`)?.focus(),50); }
 function prDelRow(i){ _prRows.splice(i,1); prRender(); }
+// 해당 행 바로 아래에 새 행 삽입 (단가·비율·교차·날짜는 위 행 값을 그대로 복사)
+function prInsertRow(i){
+  const b=_prRows[i]||{};
+  _prRows.splice(i+1,0,{id:uid(), label:'', count:0, unitPrice:b.unitPrice||0, ratio:b.ratio??50, cross:b.cross??1, days:b.days??1, students:[]});
+  prRender();
+  setTimeout(()=>document.querySelector(`#pr-body input[data-i="${i+1}"][data-f="label"]`)?.focus(),50);
+}
+// ── 합산: 조건(단가·비율·교차·날짜)이 같은 행을 하나로 합친다 ──
+function prCondKey(r){ return [Number(r.unitPrice)||0, Number(r.ratio)||0, Number(r.cross)||0, Number(r.days)||0].join('|'); }
+function prMergeLabel(labels){
+  const ps = labels.map(l=>String(l||'').match(/^(초등|중등|고등)(\d+)학년$/));
+  if(ps.length>1 && ps.every(Boolean) && ps.every(m=>m[1]===ps[0][1])){
+    const nums=[...new Set(ps.map(m=>Number(m[2])))].sort((a,b)=>a-b);
+    const contiguous = nums.every((n,i)=>i===0||n===nums[i-1]+1);
+    if(nums.length===1) return ps[0][1]+nums[0]+'학년';
+    return contiguous ? `${ps[0][1]}${nums[0]}~${nums[nums.length-1]}학년` : `${ps[0][1]}${nums.join('·')}학년`;
+  }
+  return [...new Set(labels.filter(Boolean))].join('+');
+}
+function prMergeRows(idxs){
+  if(idxs.length<2) return false;
+  const rows = idxs.map(i=>_prRows[i]);
+  const merged = {
+    id:uid(), label: prMergeLabel(rows.map(r=>r.label)),
+    count: rows.reduce((a,r)=>a+prRowCount(r),0),
+    unitPrice: rows[0].unitPrice, ratio: rows[0].ratio, cross: rows[0].cross, days: rows[0].days,
+    students: [...new Set(rows.flatMap(r=>r.students||[]))],
+  };
+  _prRows.splice(Math.min(...idxs), 0, merged);
+  const drop = new Set(idxs.map(i=>i+ (i>=Math.min(...idxs)?1:0)));
+  _prRows = _prRows.filter((_,i)=>!drop.has(i));
+  return true;
+}
+// 체크한 행 합산
+function prMergeSelected(){
+  const idxs=[...document.querySelectorAll('#pr-body input.pr-sel:checked')].map(el=>Number(el.value)).sort((a,b)=>a-b);
+  if(idxs.length<2){ showToast('합산할 행을 2개 이상 체크하세요','error'); return; }
+  const keys=new Set(idxs.map(i=>prCondKey(_prRows[i])));
+  if(keys.size>1 && !confirm('선택한 행의 단가·비율·교차·날짜가 서로 다릅니다.\n첫 번째 행의 조건으로 합산할까요?')) return;
+  prMergeRows(idxs); prRender(); showToast('합산 완료','success');
+}
+// 조건이 같은 행 자동 합산
+function prMergeSame(){
+  const groups={};
+  _prRows.forEach((r,i)=>{ const k=prCondKey(r); (groups[k]=groups[k]||[]).push(i); });
+  const targets=Object.values(groups).filter(g=>g.length>1);
+  if(!targets.length){ showToast('조건(단가·비율·교차·날짜)이 같은 행이 없습니다','error'); return; }
+  if(!confirm(`조건이 같은 행 ${targets.length}묶음을 합산할까요?\n`+targets.map(g=>'· '+g.map(i=>_prRows[i].label||'(이름없음)').join(' + ')).join('\n'))) return;
+  // 뒤쪽 묶음부터 처리해야 인덱스가 어긋나지 않음
+  targets.sort((a,b)=>Math.min(...b)-Math.min(...a)).forEach(g=>prMergeRows(g));
+  prRender(); showToast(`${targets.length}묶음 합산 완료`,'success');
+}
 function prSet(i,f,v){
   const r=_prRows[i]; if(!r) return;
   r[f] = (f==='label') ? v : (v===''?0:Number(v));
@@ -6154,10 +6206,11 @@ function prRender(){
   const th = (t,w='')=>`<th style="padding:8px 8px;font-size:11px;color:var(--text2);font-weight:600;white-space:nowrap;${w?'width:'+w+'px;':''}background:var(--surface2)">${t}</th>`;
   document.getElementById('pr-body').innerHTML = `
     <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:820px">
-      <thead><tr>${th('학년',110)}${th('인원(명)',70)}${th('단가(원)',100)}${th('비율(%)',70)}${th('교차',60)}${th('날짜',60)}${th('수강학생')}${th('합계(원)',110)}${th('',36)}</tr></thead>
+      <thead><tr>${th('',28)}${th('학년',110)}${th('인원(명)',70)}${th('단가(원)',100)}${th('비율(%)',70)}${th('교차',60)}${th('날짜',60)}${th('수강학생')}${th('합계(원)',110)}${th('',64)}</tr></thead>
       <tbody>
       ${_prRows.map((r,i)=>`
         <tr style="border-top:1px solid var(--border)">
+          <td style="padding:6px 4px;text-align:center"><input type="checkbox" class="pr-sel" value="${i}" title="합산 선택"/></td>
           <td style="padding:6px 8px"><input data-i="${i}" data-f="label" value="${(r.label||'').replace(/"/g,'&quot;')}" oninput="prSet(${i},'label',this.value)" placeholder="예: 중등1학년"
               style="width:100px;padding:5px 6px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:var(--surface);color:var(--text)"/></td>
           <td style="padding:6px 8px;text-align:right">${r.students.length
@@ -6175,14 +6228,20 @@ function prRender(){
             </div>
           </td>
           <td style="padding:6px 8px;text-align:right;font-weight:600" id="pr-sum-${i}">${prWon(prRowTotal(r))}</td>
-          <td style="padding:6px 4px;text-align:center"><button onclick="prDelRow(${i})" title="행 삭제" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:15px">🗑</button></td>
+          <td style="padding:6px 4px;text-align:center;white-space:nowrap">
+            <button onclick="prInsertRow(${i})" title="이 행 아래에 행 추가" style="border:1px solid var(--border);background:var(--surface);color:var(--accent);cursor:pointer;font-size:13px;font-weight:700;border-radius:6px;width:24px;height:24px;line-height:1">＋</button>
+            <button onclick="prDelRow(${i})" title="행 삭제" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:15px">🗑</button></td>
         </tr>`).join('')}
-      <tr><td colspan="9" style="padding:6px 8px"><button class="btn btn-neutral btn-sm" onclick="prAddRow()">+ 행 추가</button></td></tr>
+      <tr><td colspan="10" style="padding:6px 8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-neutral btn-sm" onclick="prAddRow()">+ 맨 아래 행 추가</button>
+        <button class="btn btn-neutral btn-sm" onclick="prMergeSelected()" title="체크한 행을 하나로 합칩니다">☑ 선택 행 합산</button>
+        <button class="btn btn-neutral btn-sm" onclick="prMergeSame()" title="단가·비율·교차·날짜가 같은 행을 자동으로 합칩니다">🔗 같은 조건 자동 합산</button>
+      </td></tr>
       </tbody>
       <tfoot>
-        <tr style="border-top:2px solid var(--border)"><td colspan="7" style="padding:8px;text-align:right;font-weight:600">총 지급액</td><td style="padding:8px;text-align:right;font-size:16px;font-weight:800" id="pr-total"></td><td></td></tr>
-        <tr><td colspan="7" style="padding:6px 8px;text-align:right;color:var(--text2)">원천세 <input type="number" step="0.1" min="0" value="${_prTax}" oninput="prSetTax(this.value)" style="width:56px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:right;background:var(--surface);color:var(--text)"/>% <span id="pr-cnt-all" style="font-size:11px;color:var(--text3)"></span></td><td style="padding:6px 8px;text-align:right;color:var(--danger)" id="pr-tax"></td><td></td></tr>
-        <tr style="background:var(--surface2)"><td colspan="7" style="padding:10px 8px;text-align:right;font-weight:700">실지급액</td><td style="padding:10px 8px;text-align:right;font-size:18px;font-weight:800;color:var(--accent)" id="pr-net"></td><td></td></tr>
+        <tr style="border-top:2px solid var(--border)"><td colspan="8" style="padding:8px;text-align:right;font-weight:600">총 지급액</td><td style="padding:8px;text-align:right;font-size:16px;font-weight:800" id="pr-total"></td><td></td></tr>
+        <tr><td colspan="8" style="padding:6px 8px;text-align:right;color:var(--text2)">원천세 <input type="number" step="0.1" min="0" value="${_prTax}" oninput="prSetTax(this.value)" style="width:56px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:right;background:var(--surface);color:var(--text)"/>% <span id="pr-cnt-all" style="font-size:11px;color:var(--text3)"></span></td><td style="padding:6px 8px;text-align:right;color:var(--danger)" id="pr-tax"></td><td></td></tr>
+        <tr style="background:var(--surface2)"><td colspan="8" style="padding:10px 8px;text-align:right;font-weight:700">실지급액</td><td style="padding:10px 8px;text-align:right;font-size:18px;font-weight:800;color:var(--accent)" id="pr-net"></td><td></td></tr>
       </tfoot>
     </table>`;
   prUpdateTotals();
