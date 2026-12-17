@@ -1009,6 +1009,7 @@ tbody tr:hover td{background:#f8f9ff}
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
             <h3 style="margin:0;font-size:15px">💵 급여 지급 내역</h3>
             <select class="fs" id="tp-year" onchange="renderTeacherPayHistory()" style="padding:5px 8px;font-size:13px"></select>
+            <select class="fs" id="tp-mon" onchange="renderTeacherPayHistory()" style="padding:5px 8px;font-size:13px"></select>
             <select class="fs" id="tp-teacher" onchange="renderTeacherPayHistory()" style="padding:5px 8px;font-size:13px"><option value="">전체 선생님</option></select>
             <input class="si" id="tp-q" placeholder="이름 검색" oninput="renderTeacherPayHistory()" style="width:120px;font-size:13px"/>
             <div style="flex:1"></div>
@@ -2896,7 +2897,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-17a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-17b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -5915,10 +5916,15 @@ function renderTeacherPayHistory(){
   const years=[...new Set(all.map(r=>r.month.slice(0,4)))]; if(!years.includes(ym().slice(0,4))) years.push(ym().slice(0,4)); years.sort().reverse();
   const curY = yEl.value || ym().slice(0,4);
   yEl.innerHTML = `<option value="">전체 연도</option>`+years.map(y=>`<option value="${y}" ${y===curY?'selected':''}>${y}년</option>`).join('');
+  // 월 옵션 (연도를 고르면 1~12월, 전체 연도면 월 선택 비활성)
+  const mEl=document.getElementById('tp-mon'); const curM = mEl.value;
+  mEl.innerHTML = `<option value="">전체 월</option>`+Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0')).map(m=>`<option value="${m}" ${m===curM?'selected':''}>${Number(m)}월</option>`).join('');
+  mEl.disabled = !yEl.value; if(!yEl.value) mEl.value='';
   const curT = tEl.value;
   tEl.innerHTML = `<option value="">전체 선생님</option>`+getTeachers().map(t=>`<option value="${t.id}" ${t.id===curT?'selected':''}>${t.name}</option>`).join('');
   const q=(document.getElementById('tp-q')?.value||'').trim();
-  const list = all.filter(r=>(!yEl.value||r.month.startsWith(yEl.value))&&(!tEl.value||r.teacherId===tEl.value)&&(!q||r.name.includes(q)));
+  const prefix = yEl.value ? (mEl.value ? yEl.value+'-'+mEl.value : yEl.value) : '';
+  const list = all.filter(r=>(!prefix||r.month.startsWith(prefix))&&(!tEl.value||r.teacherId===tEl.value)&&(!q||r.name.includes(q)));
 
   const sum=k=>list.reduce((a,r)=>a+r[k],0);
   document.getElementById('tp-summary').innerHTML = [
@@ -5951,12 +5957,13 @@ function renderTeacherPayHistory(){
 }
 function openTeacherPayrollMonth(tid, month){ openTeacherPayroll(tid); _prMonth=month; document.getElementById('pr-month').value=month; prLoadMonth(); }
 function exportTeacherPayHistoryExcel(){
-  const yEl=document.getElementById('tp-year'), tEl=document.getElementById('tp-teacher');
-  const list = teacherPayRecords().filter(r=>(!yEl.value||r.month.startsWith(yEl.value))&&(!tEl.value||r.teacherId===tEl.value));
+  const yEl=document.getElementById('tp-year'), tEl=document.getElementById('tp-teacher'), mEl=document.getElementById('tp-mon');
+  const prefix = yEl.value ? (mEl.value ? yEl.value+'-'+mEl.value : yEl.value) : '';
+  const list = teacherPayRecords().filter(r=>(!prefix||r.month.startsWith(prefix))&&(!tEl.value||r.teacherId===tEl.value));
   if(!list.length){ showToast('내보낼 내역이 없습니다','error'); return; }
   const ws = XLSX.utils.json_to_sheet(list.map(r=>({지급월:r.month, 선생님:r.name, 과목:r.major, 인원:r.count, 총지급액:r.total, 원천세:r.tax, 실지급액:r.net, 저장일:r.savedAt.slice(0,10)})));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '급여지급내역');
-  XLSX.writeFile(wb, `급여지급내역_${yEl.value||'전체'}.xlsx`);
+  XLSX.writeFile(wb, `급여지급내역_${prefix||'전체'}.xlsx`);
 }
 
 function openTeacherModal(id=''){
