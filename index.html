@@ -1002,6 +1002,22 @@ tbody tr:hover td{background:#f8f9ff}
 
       <!-- 선생님 카드 목록 -->
       <div id="teacher-cards-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px"></div>
+
+      <!-- 급여 지급 내역 (월별) -->
+      <div class="card" style="margin-top:22px">
+        <div class="card-body">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+            <h3 style="margin:0;font-size:15px">💵 급여 지급 내역</h3>
+            <select class="fs" id="tp-year" onchange="renderTeacherPayHistory()" style="padding:5px 8px;font-size:13px"></select>
+            <select class="fs" id="tp-teacher" onchange="renderTeacherPayHistory()" style="padding:5px 8px;font-size:13px"><option value="">전체 선생님</option></select>
+            <input class="si" id="tp-q" placeholder="이름 검색" oninput="renderTeacherPayHistory()" style="width:120px;font-size:13px"/>
+            <div style="flex:1"></div>
+            <button class="btn btn-neutral btn-sm" onclick="exportTeacherPayHistoryExcel()">📥 엑셀</button>
+          </div>
+          <div id="tp-summary" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px"></div>
+          <div id="tp-body" style="overflow-x:auto"></div>
+        </div>
+      </div>
     </div>
 
     <!-- ── CLASSES ── -->
@@ -2880,7 +2896,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-16c';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-17a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -5877,6 +5893,70 @@ function renderTeachers(){
       </div>
     </div>`;
   }).join('');
+  renderTeacherPayHistory();
+}
+
+// ── 급여 지급 내역 (월별 저장본 모아보기) ───────────────
+function teacherPayRecords(){
+  const out=[];
+  getTeachers().forEach(t=>{
+    Object.entries(t.payrollHistory||{}).forEach(([month,h])=>{
+      out.push({teacherId:t.id, name:t.name, major:t.major||'', month, total:h.total||0, tax:h.taxAmt||0, net:h.net||0,
+                count:(h.rows||[]).reduce((a,r)=>a+((r.students||[]).length||Number(r.count)||0),0), savedAt:h.savedAt||''});
+    });
+  });
+  return out.sort((a,b)=>b.month.localeCompare(a.month)||a.name.localeCompare(b.name));
+}
+function renderTeacherPayHistory(){
+  const yEl=document.getElementById('tp-year'), tEl=document.getElementById('tp-teacher'), body=document.getElementById('tp-body');
+  if(!yEl||!body) return;
+  const all = teacherPayRecords();
+  // 연도 옵션
+  const years=[...new Set(all.map(r=>r.month.slice(0,4)))]; if(!years.includes(ym().slice(0,4))) years.push(ym().slice(0,4)); years.sort().reverse();
+  const curY = yEl.value || ym().slice(0,4);
+  yEl.innerHTML = `<option value="">전체 연도</option>`+years.map(y=>`<option value="${y}" ${y===curY?'selected':''}>${y}년</option>`).join('');
+  const curT = tEl.value;
+  tEl.innerHTML = `<option value="">전체 선생님</option>`+getTeachers().map(t=>`<option value="${t.id}" ${t.id===curT?'selected':''}>${t.name}</option>`).join('');
+  const q=(document.getElementById('tp-q')?.value||'').trim();
+  const list = all.filter(r=>(!yEl.value||r.month.startsWith(yEl.value))&&(!tEl.value||r.teacherId===tEl.value)&&(!q||r.name.includes(q)));
+
+  const sum=k=>list.reduce((a,r)=>a+r[k],0);
+  document.getElementById('tp-summary').innerHTML = [
+    ['총 지급액', prWon(sum('total'))+'원', 'var(--accent)'],
+    ['원천세 합계', '-'+prWon(sum('tax'))+'원', 'var(--danger)'],
+    ['실지급 합계', prWon(sum('net'))+'원', 'var(--success)'],
+  ].map(([k,v,c])=>`<div style="background:var(--surface2);border-radius:10px;padding:10px 14px;border-left:3px solid ${c}"><div style="font-size:11px;color:var(--text3)">${k}</div><div style="font-size:18px;font-weight:800">${v}</div></div>`).join('');
+
+  if(!list.length){ body.innerHTML=`<p style="font-size:13px;color:var(--text3);text-align:center;padding:24px">저장된 급여 명세서가 없습니다. 선생님 카드의 「💵 급여」에서 명세서를 저장하면 여기에 쌓입니다.</p>`; return; }
+
+  // 월별 그룹
+  const byMonth={}; list.forEach(r=>(byMonth[r.month]=byMonth[r.month]||[]).push(r));
+  body.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px">
+    <thead><tr style="background:var(--surface2)">${['지급월','선생님','과목','인원','총 지급액','원천세','실지급액','저장일',''].map(h=>`<th style="padding:8px 10px;font-size:11px;color:var(--text2);font-weight:600;text-align:left;white-space:nowrap">${h}</th>`).join('')}</tr></thead>
+    <tbody>${Object.keys(byMonth).sort().reverse().map(m=>{
+      const rows=byMonth[m]; const mt=rows.reduce((a,r)=>a+r.total,0), mn=rows.reduce((a,r)=>a+r.net,0), mx=rows.reduce((a,r)=>a+r.tax,0);
+      return rows.map((r,i)=>`<tr style="border-top:1px solid var(--border)">
+        <td style="padding:8px 10px;font-weight:700;white-space:nowrap">${i===0?m.replace('-','년 ')+'월':''}</td>
+        <td style="padding:8px 10px;font-weight:600">${r.name}</td>
+        <td style="padding:8px 10px">${r.major?`<span class="badge b-info">${r.major}</span>`:''}</td>
+        <td style="padding:8px 10px">${r.count}명</td>
+        <td style="padding:8px 10px;text-align:right">${prWon(r.total)}</td>
+        <td style="padding:8px 10px;text-align:right;color:var(--danger)">-${prWon(r.tax)}</td>
+        <td style="padding:8px 10px;text-align:right;font-weight:700">${prWon(r.net)}</td>
+        <td style="padding:8px 10px;font-size:11px;color:var(--text3)">${r.savedAt.slice(0,10)}</td>
+        <td style="padding:6px 10px;white-space:nowrap"><button class="btn btn-neutral btn-sm" onclick="openTeacherPayrollMonth('${r.teacherId}','${r.month}')">명세서</button></td>
+      </tr>`).join('') + (rows.length>1?`<tr style="background:rgba(99,102,241,.05)"><td colspan="4" style="padding:7px 10px;text-align:right;font-size:12px;color:var(--text2)">${m.replace('-','년 ')}월 소계 (${rows.length}명)</td>
+        <td style="padding:7px 10px;text-align:right;font-weight:600">${prWon(mt)}</td><td style="padding:7px 10px;text-align:right;color:var(--danger)">-${prWon(mx)}</td><td style="padding:7px 10px;text-align:right;font-weight:800">${prWon(mn)}</td><td colspan="2"></td></tr>`:'');
+    }).join('')}</tbody></table>`;
+}
+function openTeacherPayrollMonth(tid, month){ openTeacherPayroll(tid); _prMonth=month; document.getElementById('pr-month').value=month; prLoadMonth(); }
+function exportTeacherPayHistoryExcel(){
+  const yEl=document.getElementById('tp-year'), tEl=document.getElementById('tp-teacher');
+  const list = teacherPayRecords().filter(r=>(!yEl.value||r.month.startsWith(yEl.value))&&(!tEl.value||r.teacherId===tEl.value));
+  if(!list.length){ showToast('내보낼 내역이 없습니다','error'); return; }
+  const ws = XLSX.utils.json_to_sheet(list.map(r=>({지급월:r.month, 선생님:r.name, 과목:r.major, 인원:r.count, 총지급액:r.total, 원천세:r.tax, 실지급액:r.net, 저장일:r.savedAt.slice(0,10)})));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '급여지급내역');
+  XLSX.writeFile(wb, `급여지급내역_${yEl.value||'전체'}.xlsx`);
 }
 
 function openTeacherModal(id=''){
@@ -6307,6 +6387,7 @@ async function prSave(){
   t.payrollHistory[_prMonth] = { rows, tax:_prTax, total, taxAmt:tax, net, savedAt: now().toISOString() };
   const ok = await saveAcademy(); if(ok===false) return;
   document.getElementById('pr-month-badge').textContent = '✔ 저장본 ('+todayYmd()+')';
+  renderTeacherPayHistory();
   showToast(`${t.name} 선생님 ${_prMonth.replace('-','년 ')}월 명세서 저장 (실지급 ${prWon(net)}원)`, 'success');
 }
 function prTitle(){ const [y,m]=_prMonth.split('-'); const t=getTeacher(_prTeacherId); return `${y}년 ${Number(m)}월 명세서 (${t?.major||''})`; }
