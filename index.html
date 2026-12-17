@@ -1910,6 +1910,7 @@ tbody tr:hover td{background:#f8f9ff}
     <input type="hidden" id="mac-id"/>
     <div class="ff"><label>반 이름 *</label><input id="mac-name" placeholder="예) 월수금 중2 영어"/></div>
     <div class="ff" id="mac-teacher-wrap"><label>담당 선생님 *</label><select id="mac-teacher"></select></div>
+    <div class="ff"><label>연결 수업 반 <span style="color:var(--text3);font-weight:400">(선택한 반에 등록된 학생은 자동 포함 — 체험·정식 등록 시 바로 출석부에 반영)</span></label><div id="mac-links" class="mac-grades"></div></div>
     <div class="ff"><label>수업 요일</label><div id="mac-days"></div></div>
     <div class="ff" style="max-width:200px"><label>수업 시작 시각 <span style="color:var(--text3);font-weight:400">(결석 문자 기준)</span></label><input type="time" id="mac-start" value="19:00"/></div>
     <div class="ff"><label>학생 <span id="mac-stu-cnt" style="color:var(--accent)"></span></label>
@@ -2897,7 +2898,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-17b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-17c';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -11441,12 +11442,28 @@ function attClassesFor(teacherId){ return getAtt().classes.filter(c=>!teacherId 
 function attRecord(date, classId){ return getAtt().records?.[date]?.[classId] || null; }
 // 출석 대상 학생 — 퇴원생은 제외. date를 주면 그 날짜 이전에 퇴원한 학생만 제외(과거 기록 보존)
 function attStudentInClassOn(s, date){
+  if(s.status==='trial_end'){                           // 체험 후 미전환: 오늘부터 제외, 과거는 체험 종료일까지 포함
+    if(!date || date >= todayYmd()) return false;
+    return !!s.trialEnd && s.trialEnd >= date;
+  }
+  if(s.status==='trial' && s.trialEnd){                 // 체험 중: 체험 기간이 지나면(전환 전) 출석부에서 제외
+    return s.trialEnd >= (date||todayYmd());
+  }
   if(s.status!=='withdrawn') return true;
   if(!date || date >= todayYmd()) return false;       // 오늘·미래 날짜: 퇴원 상태면 무조건 제외 (퇴원일이 미래로 적혀 있어도)
   return !!s.withdrawDate && s.withdrawDate > date;   // 과거 날짜: 퇴원일 전날까지만 포함
 }
+// 출석반 학생 id 목록 = 직접 선택한 학생 + 연결된 수업 반(linkClassIds)에 등록된 학생
+function attClassStudentIds(c){
+  const set = new Set(c.studentIds||[]);
+  const links = c.linkClassIds||[];
+  if(links.length) (currentAcademy.students||[]).forEach(s=>{
+    if((s.enrollments||[]).some(e=>links.includes(e.classId)) || links.includes(s.classId)) set.add(s.id);
+  });
+  return [...set];
+}
 function attClassStudents(c, date){
-  return (c.studentIds||[]).map(getStudent).filter(s=>s && attStudentInClassOn(s, date)).sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+  return attClassStudentIds(c).map(getStudent).filter(s=>s && attStudentInClassOn(s, date)).sort((a,b)=>a.name.localeCompare(b.name,'ko'));
 }
 // 학교급 판정: 반 이름의 초/중/고 → 없으면 소속 학생 학년의 다수결
 function attLevel(c){
@@ -11454,7 +11471,7 @@ function attLevel(c){
   const m=/(초|중|고)/.exec(n);
   if(m) return {초:'e',중:'m',고:'h'}[m[1]];
   const cnt={e:0,m:0,h:0};
-  (c.studentIds||[]).forEach(id=>{ const g=getStudent(id)?.grade||''; const k=/^초/.test(g)?'e':/^중/.test(g)?'m':/^고/.test(g)?'h':null; if(k) cnt[k]++; });
+  attClassStudentIds(c).forEach(id=>{ const g=getStudent(id)?.grade||''; const k=/^초/.test(g)?'e':/^중/.test(g)?'m':/^고/.test(g)?'h':null; if(k) cnt[k]++; });
   const best=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
   return best&&best[1]>0 ? best[0] : 'x';
 }
@@ -11612,6 +11629,13 @@ function openAttClassModal(id){
     .filter(s=>s.status!=='withdrawn' && (isActiveStudent(s) || s.status==='trial' || picked.has(s.id)))
     .sort((a,b)=>a.name.localeCompare(b.name,'ko'))
     .map(s=>({id:s.id, name:s.name, grade:s.grade||'', sub:[s.school,s.grade].filter(Boolean).join(' '), on:picked.has(s.id)}));
+  // 연결 수업 반 칩
+  const linked = new Set(c?.linkClassIds||[]);
+  document.getElementById('mac-links').innerHTML = (currentAcademy.classes||[]).length
+    ? (currentAcademy.classes||[]).map(k=>`<div class="att-chip${linked.has(k.id)?' active':''}" data-c="${k.id}" onclick="this.classList.toggle('active');macApplyLinks()">${k.name}</div>`).join('')
+    : '<span style="font-size:12px;color:var(--text3)">등록된 수업 반이 없습니다</span>';
+  _macStudentsCache.forEach(x=>{ const st=getStudent(x.id); x.trial = st?.status==='trial'; });
+  macApplyLinks(false);
   document.getElementById('mac-stu-q').value='';
   document.getElementById('mac-students').innerHTML='';   // ★ 이전 모달의 체크박스가 남아 있으면 동기화 루프가 이전 선택을 끌어온다
   _macGrade='';
@@ -11640,7 +11664,7 @@ function macFilterStudents(){
   const list = _macStudentsCache.filter(x=>(!q || x.name.includes(q)) && (!_macGrade || (_macGrade==='__sel' ? x.on : x.grade===_macGrade)));
   const vc=document.getElementById('mac-vis-cnt'); if(vc) vc.textContent = `(${list.length}명)`;
   document.getElementById('mac-students').innerHTML = list.length
-    ? list.map(x=>`<label class="${x.on?'sel':''}"><input type="checkbox" value="${x.id}" ${x.on?'checked':''} onchange="this.parentElement.classList.toggle('sel',this.checked);macCount()"/><span style="flex:1">${x.name}</span><small style="color:var(--text3)">${x.sub}</small></label>`).join('')
+    ? list.map(x=>`<label class="${x.on?'sel':''}" style="${x.auto?'opacity:.85':''}"><input type="checkbox" value="${x.id}" ${x.on?'checked':''} ${x.auto?'disabled':''} onchange="this.parentElement.classList.toggle('sel',this.checked);macCount()"/><span style="flex:1">${x.name}${x.trial?' <span class="badge b-warning" style="font-size:10px">체험</span>':''}${x.auto?' <span style="font-size:10px;color:var(--accent)">자동</span>':''}</span><small style="color:var(--text3)">${x.sub}</small></label>`).join('')
     : `<div style="padding:12px;color:var(--text3);text-align:center">검색 결과 없음</div>`;
   macCount();
 }
@@ -11654,12 +11678,25 @@ function macCount(){
     ? '<b>선택된 학생:</b> ' + sel.map(x=>`<span style="display:inline-block;background:#eef1fd;color:var(--accent);border-radius:12px;padding:1px 8px;margin:1px 2px">${x.name}</span>`).join('') + ` <a onclick="macClearAll()" style="color:var(--danger);cursor:pointer;margin-left:6px">전체 해제</a>`
     : '<span style="color:var(--text3)">선택된 학생이 없습니다</span>';
 }
-function macClearAll(){ _macStudentsCache.forEach(x=>x.on=false); macFilterStudents(); }
+function macClearAll(){ _macStudentsCache.forEach(x=>{ if(!x.auto) x.on=false; }); macFilterStudents(); }
+// 연결 수업 반 선택 → 해당 반 학생을 자동 포함(체크 고정)
+function macApplyLinks(rerender=true){
+  const links = [...document.querySelectorAll('#mac-links .att-chip.active')].map(e=>e.dataset.c);
+  if(rerender) macCount();   // 현재 수동 체크 상태 반영
+  _macStudentsCache.forEach(x=>{
+    const st=getStudent(x.id);
+    const auto = !!st && links.length>0 && ((st.enrollments||[]).some(e=>links.includes(e.classId)) || links.includes(st.classId));
+    if(auto && !x.auto) x.manualOn = x.on;        // 자동 전환 전 수동 상태 기억
+    if(!auto && x.auto) x.on = !!x.manualOn;      // 자동 해제 → 이전 수동 상태 복원
+    x.auto = auto; if(auto) x.on = true;
+  });
+  if(rerender) macFilterStudents();
+}
 // 지금 목록에 보이는 학생(검색·학년 칩 적용 후)만 전원 선택/해제
 function macSelectVisible(on){
   macCount();
   // 캐시와 화면 체크박스를 둘 다 바꿔야 한다 — macFilterStudents()의 동기화 루프가 화면 상태를 다시 읽기 때문
-  document.querySelectorAll('#mac-students input[type=checkbox]').forEach(cb=>{ cb.checked=on; const it=_macStudentsCache.find(x=>x.id===cb.value); if(it) it.on=on; });
+  document.querySelectorAll('#mac-students input[type=checkbox]').forEach(cb=>{ const it=_macStudentsCache.find(x=>x.id===cb.value); if(it?.auto) return; cb.checked=on; if(it) it.on=on; });
   macFilterStudents();
 }
 async function saveAttClass(){
@@ -11670,7 +11707,8 @@ async function saveAttClass(){
   if(!name){ showToast('반 이름을 입력하세요.','error'); return; }
   if(!teacherId){ showToast('담당 선생님을 선택하세요.','error'); return; }
   const days = [...document.querySelectorAll('#mac-days .att-daybtn.on')].map(e=>+e.dataset.d);
-  const data = { name, teacherId, days, start:document.getElementById('mac-start').value||'', studentIds:_macStudentsCache.filter(x=>x.on).map(x=>x.id) };
+  const linkClassIds = [...document.querySelectorAll('#mac-links .att-chip.active')].map(e=>e.dataset.c);
+  const data = { name, teacherId, days, start:document.getElementById('mac-start').value||'', linkClassIds, studentIds:_macStudentsCache.filter(x=>x.on && !x.auto).map(x=>x.id) };
   const att = getAtt();
   if(id){ const c=getAttClass(id); if(c) Object.assign(c, data); }
   else att.classes.push({ id:uid(), ...data, createdAt:now().toISOString() });
@@ -12032,7 +12070,7 @@ function attDayByStudent(date, classes){
   const map=new Map();
   classes.forEach(c=>{
     const r=recs[c.id]; if(!r) return;
-    (c.studentIds||[]).forEach(sid=>{
+    attClassStudentIds(c).forEach(sid=>{
       const st=r.marks?.[sid]; if(!st) return;
       if(!map.has(sid)) map.set(sid,{detail:[]});
       map.get(sid).detail.push({cls:c.name, st});
@@ -12043,7 +12081,7 @@ function attDayByStudent(date, classes){
 }
 // classes 에 속한 학생 목록(중복 제거) — 학년순 → 이름순
 function attStudentsOf(classes, date){
-  const set=new Set(); classes.forEach(c=>(c.studentIds||[]).forEach(id=>set.add(id)));
+  const set=new Set(); classes.forEach(c=>attClassStudentIds(c).forEach(id=>set.add(id)));
   return [...set].map(getStudent).filter(s=>s && attStudentInClassOn(s, date)).sort((a,b)=>attGradeOrder(a.grade)-attGradeOrder(b.grade)||(a.grade||'').localeCompare(b.grade||'','ko')||a.name.localeCompare(b.name,'ko'));
 }
 function attDetailStr(detail){ return detail.map(d=>`${d.cls} ${ATT_STATUS[d.st]}`).join(', '); }
