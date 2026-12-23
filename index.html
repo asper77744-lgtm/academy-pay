@@ -2898,7 +2898,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-23c';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-23d';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -11492,9 +11492,8 @@ function attLoadEdit(date, classId){
   const c = getAttClass(classId);
   const rec = attRecord(date, classId);
   _attEdit.marks = {};
-  // 저장된 기록이 없으면 전원 '출석(P)'을 기본값으로 시작 — 결석·지각만 바꿔 저장하면 된다
-  // (저장된 기록이 있으면 그 값을 쓰고, 기록에 없는 학생은 미체크)
-  if(c) attClassStudents(c, date).forEach(s=>{ _attEdit.marks[s.id] = rec ? (rec.marks?.[s.id] || '') : 'P'; });
+  // 저장된 기록이 없으면 미체크('') 상태로 시작 — 저장 여부를 한눈에 구분하기 위해 기본 출석은 쓰지 않는다
+  if(c) attClassStudents(c, date).forEach(s=>{ _attEdit.marks[s.id] = rec?.marks?.[s.id] || ''; });
 }
 function attMark(sid, st){
   if(_attEdit.marks[sid] === st) st = '';          // 같은 버튼을 다시 누르면 해제(토글)
