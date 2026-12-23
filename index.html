@@ -2898,7 +2898,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-17c';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-23a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -11510,6 +11510,15 @@ function attMarkAll(st){
   document.querySelectorAll('[data-att-sid] .att-b').forEach(b=>{ b.className='att-b'+(b.dataset.st===st?' on-'+st:''); });
   attUpdateCounts();
 }
+// 초기화: 모든 학생을 미체크 상태로 되돌린다 (저장 전까지만 반영)
+function attClearAll(){
+  if(!Object.values(_attEdit.marks).some(Boolean)) return;
+  Object.keys(_attEdit.marks).forEach(sid=>_attEdit.marks[sid]='');
+  _attEdit.dirty=true;
+  document.querySelectorAll('[data-att-sid]').forEach(r=>r.classList.add('unmarked'));
+  document.querySelectorAll('[data-att-sid] .att-b').forEach(b=>{ b.className='att-b'; });
+  attUpdateCounts();
+}
 function attCounts(marks){
   const c={P:0,L:0,E:0,A:0,none:0}; Object.values(marks).forEach(v=>{ if(c[v]!=null) c[v]++; else if(!v) c.none++; }); return c;
 }
@@ -11544,7 +11553,7 @@ function attEditorHtml(opts){
   return `
     <div class="att-head"><div><b>${attLevelBadge(c)}${c.name}</b> · ${dateLabel} · ${stus.length}명</div><div>${saved}</div></div>
     <div class="att-head" style="margin-top:-4px"><div id="att-counts"></div>
-      <div><button class="btn btn-sm att-allp" onclick="attMarkAll('P')">✓ 전원 출석</button></div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm att-allp" onclick="attMarkAll('P')">✓ 전원 출석</button><button class="btn btn-sm btn-neutral" onclick="attClearAll()" title="모든 체크를 해제합니다 (저장 전)">↺ 초기화</button></div></div>
     <div class="att-rows">${rows}</div>
     ${smsNote}
     <div class="att-save">${adminBtn}<button class="btn btn-primary" onclick="attSave()">💾 출석 저장</button></div>`;
