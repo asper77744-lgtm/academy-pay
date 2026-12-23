@@ -2898,7 +2898,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', checkDayRollover);
 setInterval(checkDayRollover, 60*1000);
 const ym = (d=now())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-const APP_VERSION = 'v2026-12-23a';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
+const APP_VERSION = 'v2026-12-23b';   // 배포 시 갱신 — 사이드바 하단·콘솔에 표시되어 새 파일이 적용됐는지 바로 확인
 const uid = ()=>'id'+Date.now()+Math.random().toString(36).slice(2,6);
 const fmt = (n)=>Number(n).toLocaleString('ko-KR');
 
@@ -11496,8 +11496,9 @@ function attLoadEdit(date, classId){
   if(c) attClassStudents(c, date).forEach(s=>{ _attEdit.marks[s.id] = rec?.marks?.[s.id] || ''; });
 }
 function attMark(sid, st){
+  if(_attEdit.marks[sid] === st) st = '';          // 같은 버튼을 다시 누르면 해제(토글)
   _attEdit.marks[sid] = st; _attEdit.dirty=true;
-  document.querySelectorAll(`[data-att-sid="${sid}"]`).forEach(r=>r.classList.remove('unmarked'));
+  document.querySelectorAll(`[data-att-sid="${sid}"]`).forEach(r=>r.classList.toggle('unmarked', !st));
   document.querySelectorAll(`[data-att-sid="${sid}"] .att-b`).forEach(b=>{
     b.className = 'att-b' + (b.dataset.st===st ? ' on-'+st : '');
   });
